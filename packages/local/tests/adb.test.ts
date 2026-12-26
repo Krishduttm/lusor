@@ -850,3 +850,22 @@ describe("AdbDriver Unicode/Hangul typing and ClipHelper fallback", () => {
     expect(readCalls()).toEqual([["-s", "emulator-5554", "shell", "input", "keyevent", "279"]]);
   });
 });
+
+describe("AdbDriver capture of a screen that does not go idle", () => {
+  const IDLE = "ERROR: could not get idle state.";
+  const capture = (name: string, fallback: string, signal?: AbortSignal) => makeArgvAdbStub(name,
+    `if [ "$3" = "exec-out" ] && [ "$4" = "uiautomator" ]; then echo "${IDLE}"\n`
+    + `elif [ "$3" = "shell" ] && [ "$4" = "uiautomator" ]; then ${fallback}\n`
+    + `elif [ "$3" = "exec-out" ] && [ "$4" = "cat" ]; then echo "cat: no such file"; exit 1\n`
+    + "fi").driver.capture({ captureType: "test", sessionId: "test" }, signal);
+
+  test("names the cause when the second dump runs out of time", async () => {
+    const out = await capture("adb-not-idle-timeout", "exec sleep 5", AbortSignal.timeout(500));
+    expect(out).toMatchObject({ answered: false, status: 503, error: expect.stringContaining("could not get idle state") });
+  });
+
+  test("names the cause when the second dump fails too", async () => {
+    const out = await capture("adb-not-idle-twice", `echo "${IDLE}"`);
+    expect(out).toMatchObject({ answered: false, status: 503, error: expect.stringContaining("could not get idle state") });
+  });
+});

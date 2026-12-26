@@ -5,6 +5,7 @@ import {
 } from "./extensions/device-tools.js";
 import { isScreenNavBackText, screenNavBack } from "./screen-reader.js";
 import { ReadEvidence, numbersRead, schemaEnumValues } from "@lusor/local/row-grounding";
+import { ShownNumbers } from "@lusor/local/shown-numbers";
 import { locate, type JudgeAsk, type Located } from "@lusor/local/interact-core";
 import { TAB_BAR_SHARE, tabLabels } from "@lusor/local/tab-bar";
 import { appIdFor } from "@lusor/format";
@@ -2026,6 +2027,8 @@ export function jsonCalls(schema: Record<string, unknown>, markdown: string): Sc
   return calls;
 }
 
+interface PageEvidence { ev: ReadEvidence; numbers: ShownNumbers }
+
 const NUMBER_ALONE = /^[+(]?\d[\d,._\s()/+-]*$/u;
 
 /** Verify JSON values against the screen, checking each array item's values against its own row. Unverified paths index the returned document, not the original page rows. */
@@ -2039,13 +2042,14 @@ export function verifiedJson(
     const ev = new ReadEvidence();
     ev.note(text);
     if (declared.length > 0) ev.note(declared.join(" "));
-    return ev;
+    return { ev, numbers: new ShownNumbers([text, ...declared].join("\n")) };
   };
   const rows = pageRows(readText).map(evidence);
-  const checked = (value: unknown, ev: ReadEvidence): { value: unknown; read: boolean } => {
+  const checked = (value: unknown, { ev, numbers }: PageEvidence): { value: unknown; read: boolean } => {
     if (value === null || value === undefined || typeof value === "boolean") return { value: value ?? null, read: true };
-    const written =
-      typeof value === "string" ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : "";
+    // As text, 299 is inside "1,299", and 1299 is not inside "1,299.00". A number is compared by its value.
+    if (typeof value === "number") return numbers.has(value) ? { value, read: true } : { value: null, read: false };
+    const written = typeof value === "string" ? value : "";
     const read =
       written.trim() !== "" &&
       (ev.hasText(written) ||
@@ -2054,7 +2058,7 @@ export function verifiedJson(
     return read ? { value, read } : { value: null, read };
   };
   const unverified: string[] = [];
-  const build = (shape: JsonShape, slot: string, at: string, ev: ReadEvidence): { value: unknown; found: boolean; any: boolean; asks: boolean } => {
+  const build = (shape: JsonShape, slot: string, at: string, ev: PageEvidence): { value: unknown; found: boolean; any: boolean; asks: boolean } => {
     if (shape.kind === "value") {
       const answer = json[slot] ?? null;
       const result = checked(answer, ev);
